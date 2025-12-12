@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { network } from '../../services/network';
 import { GameData, GameState, NetworkEvent, COLORS, ICONS } from '../../types';
-import { v4 as uuidv4 } from 'uuid';
+import { generateId } from '../../services/storage';
 import { Loader2, CheckCircle, XCircle, ArrowLeft, Flame, Trophy } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
@@ -10,7 +10,7 @@ export default function PlayerApp() {
   const [playerId] = useState(() => {
     const stored = localStorage.getItem('kahoot_player_id');
     if (stored) return stored;
-    const newId = uuidv4();
+    const newId = generateId();
     localStorage.setItem('kahoot_player_id', newId);
     return newId;
   });

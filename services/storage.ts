@@ -1,7 +1,14 @@
 import { SavedQuiz, Question } from '../types';
-import { v4 as uuidv4 } from 'uuid';
 
 const STORAGE_KEY = 'kahoot_clones_quizzes';
+
+// Simple ID generator to replace external dependency
+export const generateId = () => {
+    if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+        return crypto.randomUUID();
+    }
+    return Math.random().toString(36).substring(2) + Date.now().toString(36);
+};
 
 export const getSavedQuizzes = (): SavedQuiz[] => {
   try {
@@ -16,7 +23,7 @@ export const getSavedQuizzes = (): SavedQuiz[] => {
 export const saveQuiz = (title: string, questions: Question[]): SavedQuiz => {
   const quizzes = getSavedQuizzes();
   const newQuiz: SavedQuiz = {
-    id: uuidv4(),
+    id: generateId(),
     title: title || 'Untitled Quiz',
     questions,
     createdAt: Date.now()

@@ -1,5 +1,5 @@
 {
   "name": "AralDash",
-  "description": "A server-client style trivia game using Gemini for content generation. Open multiple tabs to simulate Host and Players interacting in real-time via local browser communication.",
+  "description": "A server-client style trivia game. Open multiple tabs to simulate Host and Players interacting in real-time via local browser communication.",
   "requestFramePermissions": []
 }

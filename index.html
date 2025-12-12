@@ -5,18 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AralDash</title>
     <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
     <style>
       @import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@400;700;900&display=swap');
-      body {
-        font-family: 'Montserrat', sans-serif;
-      }
+      body { font-family: 'Montserrat', sans-serif; }
       .kahoot-bg {
         background-color: #46178f;
         background-image: url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%235c24b3' fill-opacity='0.4'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
       }
-      .shape-triangle { clip-path: polygon(50% 0%, 0% 100%, 100% 100%); }
-      .shape-diamond { clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%); }
-      /* Custom animations */
       @keyframes float {
         0% { transform: translateY(0px); }
         50% { transform: translateY(-10px); }
@@ -24,22 +20,642 @@
       }
       .animate-float { animation: float 3s ease-in-out infinite; }
     </style>
-  <script type="importmap">
+    <script type="importmap">
 {
   "imports": {
-    "lucide-react": "https://esm.sh/lucide-react@^0.560.0",
-    "@google/genai": "https://esm.sh/@google/genai@^1.33.0",
+    "react": "https://esm.sh/react@18.2.0",
+    "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
+    "react-router-dom": "https://esm.sh/react-router-dom@6.22.3?deps=react@18.2.0,react-dom@18.2.0",
+    "lucide-react": "https://esm.sh/lucide-react@0.344.0?deps=react@18.2.0",
+    "react-hot-toast": "https://esm.sh/react-hot-toast@2.4.1?deps=react@18.2.0,react-dom@18.2.0",
     "react-dom/": "https://esm.sh/react-dom@^19.2.3/",
-    "react/": "https://esm.sh/react@^19.2.3/",
-    "react": "https://esm.sh/react@^19.2.3",
-    "react-router-dom": "https://esm.sh/react-router-dom@^7.10.1",
-    "uuid": "https://esm.sh/uuid@^13.0.0",
-    "react-hot-toast": "https://esm.sh/react-hot-toast@^2.6.0"
+    "react/": "https://esm.sh/react@^19.2.3/"
   }
 }
 </script>
 </head>
   <body class="kahoot-bg text-white min-h-screen">
     <div id="root"></div>
+    <script type="text/babel" data-type="module" data-presets="react,typescript">
+import React, { useState, useEffect, useRef } from 'react';
+import { createRoot } from 'react-dom/client';
+import { HashRouter, Routes, Route, useNavigate, useLocation } from 'react-router-dom';
+import { Gamepad2, Presentation, Library, User, Play, LogOut, X, Plus, Trash2, PenTool, Save, ArrowLeft, AlertCircle, Loader2, CheckCircle, XCircle, Flame, Trophy } from 'lucide-react';
+import toast, { Toaster } from 'react-hot-toast';
+
+// --- TYPES ---
+enum GameState {
+  LOBBY = 'LOBBY',
+  QUESTION_PREVIEW = 'QUESTION_PREVIEW',
+  QUESTION_ACTIVE = 'QUESTION_ACTIVE',
+  QUESTION_RESULT = 'QUESTION_RESULT',
+  FINAL_LEADERBOARD = 'FINAL_LEADERBOARD'
+}
+
+interface Question {
+  id: string;
+  text: string;
+  answers: string[];
+  correctIndex: number;
+  timeLimit: number;
+}
+
+interface Player {
+  id: string;
+  name: string;
+  score: number;
+  lastAnswerCorrect: boolean;
+  streak: number;
+}
+
+interface GameData {
+  pin: string;
+  state: GameState;
+  players: Player[];
+  currentQuestionIndex: number;
+  questions: Question[];
+  currentQuestionStartTime: number | null;
+  answersReceived: Record<string, number>;
+}
+
+interface SavedQuiz {
+  id: string;
+  title: string;
+  questions: Question[];
+  createdAt: number;
+}
+
+const COLORS = ['bg-red-500', 'bg-blue-500', 'bg-yellow-500', 'bg-green-500'];
+const ICONS = ['▲', '◆', '●', '■'];
+
+// --- SERVICES ---
+const STORAGE_KEY = 'kahoot_clones_quizzes';
+
+const generateId = () => {
+    if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
+    return Math.random().toString(36).substring(2) + Date.now().toString(36);
+};
+
+const getSavedQuizzes = () => {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch (e) { return []; }
+};
+
+const saveQuizToStorage = (title, questions) => {
+  const quizzes = getSavedQuizzes();
+  const newQuiz = {
+    id: generateId(),
+    title: title || 'Untitled Quiz',
+    questions,
+    createdAt: Date.now()
+  };
+  localStorage.setItem(STORAGE_KEY, JSON.stringify([newQuiz, ...quizzes]));
+  return newQuiz;
+};
+
+const deleteQuizFromStorage = (id) => {
+  const quizzes = getSavedQuizzes();
+  const filtered = quizzes.filter(q => q.id !== id);
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(filtered));
+};
+
+// Network
+const CHANNEL_NAME = 'kahoot_clone_channel';
+class NetworkService {
+  constructor() {
+    this.channel = new BroadcastChannel(CHANNEL_NAME);
+    this.listeners = [];
+    this.channel.onmessage = (msg) => this.notify(msg.data);
+  }
+  send(event) {
+    this.channel.postMessage(event);
+    // Loopback for local testing if needed, but BroadcastChannel doesn't self-notify
+    // We handle local updates in the components usually
+  }
+  subscribe(callback) {
+    this.listeners.push(callback);
+    return () => { this.listeners = this.listeners.filter(l => l !== callback); };
+  }
+  notify(event) { this.listeners.forEach(l => l(event)); }
+}
+const network = new NetworkService();
+
+// --- COMPONENTS ---
+
+function LandingPage() {
+  const navigate = useNavigate();
+  return (
+    <div className="flex flex-col items-center justify-center min-h-screen p-4 text-center">
+      <h1 className="text-6xl font-black mb-8 text-white drop-shadow-md tracking-tighter italic animate-float">AralDash!</h1>
+      <div className="bg-white/10 backdrop-blur-md p-8 rounded-2xl shadow-xl max-w-md w-full border border-white/20">
+        <p className="mb-8 text-lg font-medium text-white/90">A server-client simulation. <br/><span className="text-yellow-300 font-bold">Open two tabs</span> to test!</p>
+        <div className="space-y-4">
+          <button onClick={() => navigate('/play')} className="w-full flex items-center justify-center gap-3 bg-white text-[#46178f] font-bold text-xl py-4 rounded-lg shadow-[0_4px_0_rgb(200,200,200)] active:shadow-none active:translate-y-[4px] transition-all hover:bg-gray-100">
+            <Gamepad2 size={28} /> Join Game
+          </button>
+          <div className="flex items-center gap-4 w-full"><div className="h-[1px] bg-white/30 flex-1"></div><span className="text-sm font-bold opacity-70">OR</span><div className="h-[1px] bg-white/30 flex-1"></div></div>
+          <button onClick={() => navigate('/library')} className="w-full flex items-center justify-center gap-3 bg-[#333] text-white font-bold text-lg py-3 rounded-lg shadow-[0_4px_0_rgb(0,0,0)] active:shadow-none active:translate-y-[4px] transition-all hover:bg-[#444]">
+            <Library size={24} /> My Quizzes
+          </button>
+        </div>
+      </div>
+      <footer className="mt-12 text-sm text-white/50">Powered by React • Tailwind • Babel Standalone</footer>
+    </div>
+  );
+}
+
+function Lobby({ pin, players, onStart }) {
+  const navigate = useNavigate();
+  return (
+    <div className="flex flex-col h-screen">
+      <div className="bg-white/10 backdrop-blur-sm p-4 flex justify-between items-center relative z-50">
+        <div className="flex items-center gap-4">
+             <button onClick={() => navigate('/library')} className="bg-red-500/20 hover:bg-red-500/40 text-white p-2 rounded-lg transition-colors flex items-center gap-2 text-sm font-bold cursor-pointer"><LogOut size={16} /> Exit</button>
+             <div className="text-xl font-bold">PIN: <span className="text-4xl bg-white text-black px-4 py-1 rounded-lg ml-2 select-all">{pin}</span></div>
+        </div>
+        <div className="text-xl font-bold bg-black/30 px-4 py-2 rounded-lg">{players.length} Players</div>
+      </div>
+      <div className="flex-1 p-8 overflow-y-auto relative z-10">
+        <div className="flex flex-wrap gap-4 justify-center">
+            {players.length === 0 && <div className="text-white/50 text-2xl mt-20 animate-pulse">Waiting for players to join...</div>}
+            {players.map(p => (
+                <div key={p.id} className="bg-black/40 text-white font-bold text-xl px-6 py-3 rounded-full flex items-center gap-2 animate-[bounce_0.5s_ease-out]"><User size={20} />{p.name}</div>
+            ))}
+        </div>
+      </div>
+      <div className="p-6 bg-black/20 backdrop-blur-md flex justify-end relative z-50">
+         <button onClick={onStart} disabled={players.length === 0} className="bg-white text-black font-bold text-2xl py-3 px-12 rounded-lg shadow-[0_4px_0_rgb(150,150,150)] active:shadow-none active:translate-y-[4px] transition-all disabled:opacity-50 hover:bg-gray-100 flex items-center gap-2">Start Game <Play fill="currentColor" /></button>
+      </div>
+    </div>
+  );
+}
+
+function GameRunner({ gameData, onNext }) {
+  const navigate = useNavigate();
+  const currentQ = gameData.questions[gameData.currentQuestionIndex];
+  const [timeLeft, setTimeLeft] = useState(currentQ.timeLimit);
+
+  useEffect(() => {
+    if (gameData.state === GameState.QUESTION_ACTIVE) {
+        setTimeLeft(currentQ.timeLimit);
+        const timer = setInterval(() => {
+            setTimeLeft(prev => {
+                if (prev <= 1) { clearInterval(timer); onNext(); return 0; }
+                return prev - 1;
+            });
+        }, 1000);
+        return () => clearInterval(timer);
+    }
+  }, [gameData.state, currentQ, onNext]);
+
+  const renderExitButton = () => (
+    <button onClick={() => navigate('/library')} className="absolute top-4 right-4 bg-white/10 hover:bg-white/20 p-2 rounded-full text-white z-50 cursor-pointer pointer-events-auto" title="End Game"><X size={24} /></button>
+  );
+
+  if (gameData.state === GameState.QUESTION_PREVIEW) {
+    return (
+        <div className="flex flex-col items-center justify-center h-screen text-center p-8 bg-pink-600 relative overflow-hidden">
+            {renderExitButton()}
+            <div className="absolute inset-0 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')] opacity-20"></div>
+            <h2 className="text-2xl font-bold uppercase mb-4 opacity-80 relative z-10">Question {gameData.currentQuestionIndex + 1} of {gameData.questions.length}</h2>
+            <div className="bg-white text-pink-600 p-8 rounded-2xl shadow-2xl max-w-4xl relative z-10 transform rotate-1 transition-transform hover:rotate-0"><h1 className="text-4xl md:text-5xl font-black">{currentQ.text}</h1></div>
+            <div className="mt-12 flex flex-col items-center relative z-10">
+                 <div className="text-xl font-bold mb-4">Are you ready?</div>
+                 <button onClick={onNext} className="bg-black/20 hover:bg-black/40 text-white font-bold py-3 px-12 rounded-full text-xl transition-all active:scale-95">Start Question</button>
+            </div>
+        </div>
+    );
+  }
+
+  if (gameData.state === GameState.QUESTION_ACTIVE) {
+      const answerCount = Object.keys(gameData.answersReceived).length;
+      const isTrueFalse = currentQ.answers.length === 2;
+      return (
+        <div className="flex flex-col h-screen relative">
+            {renderExitButton()}
+            <div className="flex justify-between p-6">
+                <div className="bg-purple-800/80 px-6 py-3 rounded-full font-black text-2xl shadow-lg">{answerCount} Answers</div>
+                <div className="bg-purple-800/80 rounded-full w-20 h-20 flex items-center justify-center font-black text-3xl border-4 border-white/20 shadow-lg animate-pulse">{timeLeft}</div>
+            </div>
+            <div className="flex-1 flex items-center justify-center px-4"><div className="bg-white text-black text-3xl md:text-5xl font-bold text-center p-12 rounded-xl shadow-2xl max-w-5xl w-full">{currentQ.text}</div></div>
+            <div className={`grid gap-4 p-4 h-1/3 min-h-[300px] ${isTrueFalse ? 'grid-cols-2' : 'grid-cols-2'}`}>
+                {currentQ.answers.map((ans, idx) => {
+                    let bgColor = COLORS[idx];
+                    let icon = ICONS[idx];
+                    if (isTrueFalse) { bgColor = idx === 0 ? 'bg-blue-600' : 'bg-red-600'; icon = idx === 0 ? '◆' : '▲'; }
+                    return (
+                        <div key={idx} className={`${bgColor} flex items-center justify-center p-6 rounded-xl shadow-lg transform transition-transform`}>
+                            <span className="text-5xl mr-6 text-white/50">{icon}</span>
+                            <span className="text-3xl md:text-4xl font-bold text-white drop-shadow-md">{ans}</span>
+                        </div>
+                    );
+                })}
+            </div>
+             <div className="flex justify-center pb-4"><button onClick={onNext} className="bg-white/20 hover:bg-white/30 px-6 py-2 rounded text-sm font-bold backdrop-blur-sm">Skip Timer</button></div>
+        </div>
+      );
+  }
+
+  if (gameData.state === GameState.QUESTION_RESULT || gameData.state === GameState.FINAL_LEADERBOARD) {
+     const isFinal = gameData.state === GameState.FINAL_LEADERBOARD;
+     return (
+        <div className="flex flex-col h-screen bg-[#381272] relative overflow-hidden">
+             {renderExitButton()}
+             <div className="p-8 text-center relative z-10"><h1 className="text-5xl font-black mb-2 tracking-tight text-white drop-shadow-lg">{isFinal ? "PODIUM" : "Scoreboard"}</h1></div>
+             <div className="flex-1 flex items-end justify-center gap-4 pb-20 px-8 relative z-10">
+                {gameData.players.slice(0, 5).map((player, index) => {
+                     const height = index === 0 ? 'h-72' : index === 1 ? 'h-52' : index === 2 ? 'h-36' : 'h-24';
+                     const color = index === 0 ? 'bg-[#ffd700]' : index === 1 ? 'bg-[#c0c0c0]' : index === 2 ? 'bg-[#cd7f32]' : 'bg-purple-500';
+                     const textColor = index < 3 ? 'text-black/70' : 'text-white';
+                     return (
+                        <div key={player.id} className="flex flex-col items-center group">
+                            <div className="font-bold text-2xl mb-3 text-white drop-shadow-md group-hover:scale-110 transition-transform">{player.name}</div>
+                            <div className="font-bold text-xl mb-1 text-white/80">{player.score}</div>
+                            <div className={`${color} ${height} w-24 md:w-40 rounded-t-lg shadow-2xl flex items-end justify-center pb-6 transform transition-all hover:-translate-y-2`}><span className={`text-5xl font-black ${textColor}`}>{index + 1}</span></div>
+                        </div>
+                     );
+                })}
+             </div>
+             <div className="absolute inset-0 opacity-20 pointer-events-none"><div className="absolute top-10 left-10 w-20 h-20 bg-white rounded-full blur-xl animate-pulse"></div><div className="absolute top-40 right-40 w-32 h-32 bg-purple-400 rounded-full blur-2xl animate-pulse"></div></div>
+             <div className="p-6 flex justify-end bg-black/20 relative z-10">
+                <button onClick={onNext} className="bg-white text-black font-bold text-xl py-3 px-12 rounded-lg shadow-[0_4px_0_rgb(150,150,150)] active:shadow-none active:translate-y-[4px] transition-all hover:bg-gray-100">{isFinal ? "Play Again" : "Next"}</button>
+             </div>
+        </div>
+     );
+  }
+  return <div>Loading...</div>;
+}
+
+function HostApp() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const quizData = location.state?.quizData;
+  const generatePin = () => Math.floor(100000 + Math.random() * 900000).toString();
+
+  const [gameData, setGameData] = useState({
+    pin: generatePin(),
+    state: GameState.LOBBY,
+    players: [],
+    currentQuestionIndex: 0,
+    questions: quizData?.questions || [],
+    currentQuestionStartTime: null,
+    answersReceived: {}
+  });
+
+  useEffect(() => { if (!quizData) navigate('/library'); }, [quizData, navigate]);
+
+  const gameDataRef = useRef(gameData);
+  useEffect(() => { gameDataRef.current = gameData; }, [gameData]);
+
+  const calculateResults = (data) => {
+      const { currentQuestionIndex, questions, players, currentQuestionStartTime, answersReceived } = data;
+      const currentQ = questions[currentQuestionIndex];
+      const updatedPlayers = players.map(p => {
+        const answer = answersReceived[p.id];
+        const isCorrect = answer === currentQ.correctIndex;
+        let points = 0;
+        if (isCorrect) {
+            const now = Date.now();
+            const start = currentQuestionStartTime || now;
+            const elapsed = (now - start) / 1000;
+            const timeLimit = currentQ.timeLimit || 20;
+            const timeLeftRatio = Math.max(0, Math.min(1, 1 - (elapsed / timeLimit)));
+            points = Math.round(500 + (500 * timeLeftRatio)); 
+        }
+        return { ...p, score: p.score + points, lastAnswerCorrect: isCorrect, streak: isCorrect ? p.streak + 1 : 0 };
+      }).sort((a, b) => b.score - a.score);
+      return { ...data, players: updatedPlayers, state: GameState.QUESTION_RESULT };
+  };
+
+  useEffect(() => {
+    const unsubscribe = network.subscribe((event) => {
+      const currentData = gameDataRef.current;
+      if (event.type === 'PLAYER_JOIN_REQUEST') {
+        const { pin, name, playerId } = event.payload;
+        if (pin === currentData.pin) {
+          if (currentData.players.find(p => p.name === name)) {
+            network.send({ type: 'PLAYER_JOINED_FAILURE', payload: { playerId, reason: 'Name taken' } });
+            return;
+          }
+          const newPlayer = { id: playerId, name, score: 0, lastAnswerCorrect: false, streak: 0 };
+          const newGameData = { ...currentData, players: [...currentData.players, newPlayer] };
+          setGameData(newGameData);
+          network.send({ type: 'PLAYER_JOINED_SUCCESS', payload: { playerId, gameData: newGameData } });
+          network.send({ type: 'HOST_UPDATE_STATE', payload: newGameData });
+        }
+      }
+      if (event.type === 'PLAYER_SUBMIT_ANSWER') {
+        const { pin, playerId, answerIndex } = event.payload;
+        if (pin === currentData.pin && currentData.state === GameState.QUESTION_ACTIVE) {
+          const newAnswers = { ...currentData.answersReceived, [playerId]: answerIndex };
+          let newGameData = { ...currentData, answersReceived: newAnswers };
+          if (newGameData.players.length > 0 && Object.keys(newAnswers).length >= newGameData.players.length) {
+             newGameData = calculateResults(newGameData);
+          }
+          setGameData(newGameData);
+          network.send({ type: 'HOST_UPDATE_STATE', payload: newGameData });
+        }
+      }
+      if (event.type === 'SYNC_REQUEST') {
+         if (event.payload.pin === currentData.pin) network.send({ type: 'HOST_UPDATE_STATE', payload: currentData });
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  const broadcastUpdate = (newData) => {
+    setGameData(newData);
+    network.send({ type: 'HOST_UPDATE_STATE', payload: newData });
+  };
+
+  const handleStartGame = (questions) => {
+    broadcastUpdate({ ...gameData, questions, state: GameState.QUESTION_PREVIEW, currentQuestionIndex: 0, answersReceived: {} });
+  };
+
+  const handleNextState = () => {
+    const { state, currentQuestionIndex, questions } = gameData;
+    let newData = { ...gameData };
+    if (state === GameState.QUESTION_PREVIEW) {
+      newData.state = GameState.QUESTION_ACTIVE;
+      newData.currentQuestionStartTime = Date.now();
+      newData.answersReceived = {};
+    } else if (state === GameState.QUESTION_ACTIVE) {
+      newData = calculateResults(newData);
+    } else if (state === GameState.QUESTION_RESULT) {
+      if (currentQuestionIndex + 1 < questions.length) {
+        newData.currentQuestionIndex += 1;
+        newData.state = GameState.QUESTION_PREVIEW;
+        newData.answersReceived = {};
+      } else {
+        newData.state = GameState.FINAL_LEADERBOARD;
+      }
+    }
+    broadcastUpdate(newData);
+  };
+
+  if (!quizData) return null;
+  if (gameData.state === GameState.LOBBY) return <Lobby pin={gameData.pin} players={gameData.players} onStart={() => handleStartGame(gameData.questions)} />;
+  return <GameRunner gameData={gameData} onNext={handleNextState} />;
+}
+
+function CreateQuiz() {
+  const navigate = useNavigate();
+  const [quizTitle, setQuizTitle] = useState('');
+  const [manualQuestions, setManualQuestions] = useState([]);
+  const [currentText, setCurrentText] = useState('');
+  const [currentAnswers, setCurrentAnswers] = useState(['', '', '', '']);
+  const [currentCorrect, setCurrentCorrect] = useState(0);
+
+  const isManualFormValid = currentText.length > 0 && !currentAnswers.some(a => !a.trim());
+
+  const addManualQuestion = () => {
+    if (!currentText || currentAnswers.some(a => !a.trim())) { toast.error("Please fill in the question and all 4 answers."); return; }
+    const newQ = { id: generateId(), text: currentText, answers: [...currentAnswers], correctIndex: currentCorrect, timeLimit: 20 };
+    setManualQuestions([...manualQuestions, newQ]);
+    setCurrentText(''); setCurrentAnswers(['', '', '', '']); setCurrentCorrect(0);
+    toast.success("Question added!");
+  };
+
+  const validateAndSave = () => {
+      if (!quizTitle.trim()) { toast.error("Please enter a Quiz Title."); return false; }
+      let finalQuestions = [...manualQuestions];
+      if (isManualFormValid) {
+         finalQuestions.push({ id: generateId(), text: currentText, answers: [...currentAnswers], correctIndex: currentCorrect, timeLimit: 20 });
+         toast.success("Current question added.");
+      } else if (currentText.trim() || currentAnswers.some(a => a.trim())) {
+          if (!window.confirm("Incomplete question in editor. Continue without it?")) return false;
+      }
+      if (finalQuestions.length === 0) { toast.error("Need at least one question."); return false; }
+      return { title: quizTitle, questions: finalQuestions };
+  };
+
+  const handleSave = () => {
+    const data = validateAndSave();
+    if (!data) return;
+    saveQuizToStorage(data.title, data.questions);
+    toast.success("Saved!");
+    navigate('/library');
+  };
+
+  const handleSaveAndHost = () => {
+    const data = validateAndSave();
+    if (!data) return;
+    const saved = saveQuizToStorage(data.title, data.questions);
+    navigate('/host', { state: { quizData: saved } });
+  };
+
+  const canSave = manualQuestions.length > 0 || isManualFormValid;
+
+  return (
+    <div className="flex flex-col items-center min-h-screen p-6 text-center max-w-5xl mx-auto w-full">
+       <div className="w-full flex justify-start mb-4">
+          <button onClick={() => navigate('/library')} className="text-white flex items-center gap-2 font-bold hover:opacity-80 transition-opacity bg-white/10 px-4 py-2 rounded-lg"><ArrowLeft size={20} /> Back to Library</button>
+       </div>
+       <div className="bg-white text-gray-800 p-8 rounded-2xl shadow-2xl w-full">
+         <div className="text-left space-y-6">
+             <div className="flex items-center gap-3 border-b border-gray-100 pb-4 mb-8"><PenTool size={32} className="text-[#46178f]" /><h2 className="text-3xl font-black text-gray-800">Quiz Editor</h2></div>
+             <div>
+                <label className="block text-xs font-bold text-gray-400 uppercase tracking-wider mb-1">Quiz Title <span className="text-red-500">*</span></label>
+                <input className={`w-full text-2xl font-bold p-2 border-b-2 outline-none transition-colors bg-transparent placeholder-gray-300 ${!quizTitle && manualQuestions.length > 0 ? 'border-red-300' : 'border-gray-200 focus:border-[#46178f]'}`} placeholder="Enter Quiz Title..." value={quizTitle} onChange={e => setQuizTitle(e.target.value)} />
+             </div>
+             <div className="grid lg:grid-cols-2 gap-8">
+                <div className="space-y-5 bg-gray-50 p-6 rounded-xl border border-gray-100 h-fit">
+                    <h3 className="text-xl font-bold border-b pb-2">Add New Question</h3>
+                    <div><label className="block text-xs font-bold text-gray-400 uppercase tracking-wider mb-1">Question Text</label><input className="w-full p-3 border-2 border-gray-200 rounded-lg focus:border-[#46178f] outline-none font-medium" placeholder="e.g. What is the capital of France?" value={currentText} onChange={e => setCurrentText(e.target.value)} /></div>
+                    <div>
+                        <label className="block text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">Answers (Click Checkmark for Correct)</label>
+                        <div className="grid grid-cols-1 gap-3">
+                            {currentAnswers.map((ans, idx) => (
+                                <div key={idx} className="relative flex items-center gap-2">
+                                    <div onClick={() => setCurrentCorrect(idx)} className={`w-10 h-10 rounded-lg border-2 flex items-center justify-center cursor-pointer transition-all ${idx === currentCorrect ? 'bg-green-500 border-green-500 text-white shadow-md scale-105' : 'border-gray-300 text-gray-300 hover:border-gray-400 bg-white'}`}>✓</div>
+                                    <input className={`flex-1 p-3 border-2 rounded-lg outline-none text-sm transition-colors ${idx === currentCorrect ? 'border-green-500 bg-green-50 font-medium' : 'border-gray-200 focus:border-[#46178f]'}`} placeholder={`Option ${idx + 1}`} value={ans} onChange={e => { const newAns = [...currentAnswers]; newAns[idx] = e.target.value; setCurrentAnswers(newAns); }} />
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                    <button onClick={addManualQuestion} disabled={!isManualFormValid} className={`w-full font-bold py-3 rounded-lg transition-all flex items-center justify-center gap-2 shadow-lg ${isManualFormValid ? 'bg-gray-900 text-white hover:bg-black active:scale-95' : 'bg-gray-200 text-gray-400 cursor-not-allowed'}`}><Plus size={20} /> {isManualFormValid ? "Add to Quiz" : "Fill all fields"}</button>
+                </div>
+                <div className="flex flex-col h-full min-h-[400px]">
+                    <div className="flex justify-between items-center mb-4"><h3 className="text-xl font-bold">Questions ({manualQuestions.length})</h3></div>
+                    <div className="bg-gray-50 rounded-xl p-4 flex-1 overflow-y-auto max-h-[600px] border border-gray-100">
+                        {manualQuestions.length === 0 ? <div className="flex flex-col items-center justify-center h-full text-gray-400 py-10"><PenTool size={48} className="mb-4 opacity-20" /><p>Start adding questions on the left!</p></div> : 
+                            <ul className="space-y-3">
+                                {manualQuestions.map((q, i) => (
+                                    <li key={q.id} className="bg-white p-4 rounded-lg shadow-sm border border-gray-100 flex justify-between items-start group hover:shadow-md transition-shadow">
+                                        <div className="flex-1 pr-4"><div className="flex gap-2"><span className="font-black text-[#46178f]">{i+1}.</span><p className="font-medium text-gray-800 line-clamp-2 text-left">{q.text}</p></div></div>
+                                        <button onClick={() => setManualQuestions(manualQuestions.filter(mq => mq.id !== q.id))} className="text-gray-300 hover:text-red-500 hover:bg-red-50 p-2 rounded-full transition-all"><Trash2 size={18} /></button>
+                                    </li>
+                                ))}
+                            </ul>
+                        }
+                    </div>
+                </div>
+             </div>
+             <div className="border-t pt-6 flex justify-center gap-4">
+                <button onClick={handleSave} disabled={!canSave} className={`font-bold text-xl py-4 px-8 rounded-xl transition-all flex items-center gap-2 ${canSave ? 'bg-gray-200 text-gray-800 hover:bg-gray-300 active:scale-95' : 'bg-gray-100 text-gray-400 cursor-not-allowed'}`}><Save size={20} /> Save & Exit</button>
+                <button onClick={handleSaveAndHost} disabled={!canSave} className={`font-bold text-xl py-4 px-8 rounded-xl shadow-lg transition-all flex items-center gap-2 ${canSave ? 'bg-[#46178f] text-white hover:bg-[#3c137a] active:scale-95' : 'bg-gray-300 text-gray-500 cursor-not-allowed'}`}><Play fill="currentColor" size={20} /> Save & Host</button>
+             </div>
+             {!canSave && <div className="text-center text-sm text-red-400 font-medium"><AlertCircle size={14} className="inline mr-1" /> Add at least one question.</div>}
+         </div>
+       </div>
+    </div>
+  );
+}
+
+function QuizLibrary() {
+  const navigate = useNavigate();
+  const [quizzes, setQuizzes] = useState([]);
+  useEffect(() => { setQuizzes(getSavedQuizzes()); }, []);
+  const handleDelete = (id, e) => {
+    e.stopPropagation();
+    if (window.confirm("Delete this quiz?")) { deleteQuizFromStorage(id); setQuizzes(getSavedQuizzes()); }
+  };
+  return (
+    <div className="min-h-screen p-8">
+      <div className="max-w-6xl mx-auto">
+        <div className="flex items-center justify-between mb-8">
+             <div className="flex items-center gap-4"><button onClick={() => navigate('/')} className="bg-white/10 hover:bg-white/20 p-2 rounded-full text-white"><ArrowLeft /></button><h1 className="text-4xl font-black text-white drop-shadow-md">My Library</h1></div>
+             <button onClick={() => navigate('/create')} className="bg-white text-[#46178f] font-bold py-3 px-6 rounded-lg shadow-lg hover:bg-gray-100 flex items-center gap-2 transition-transform active:scale-95"><Plus size={20} /> Create New</button>
+        </div>
+        {quizzes.length === 0 ? (
+            <div className="flex flex-col items-center justify-center py-20 bg-black/20 rounded-2xl border-2 border-dashed border-white/30 text-white/50"><p className="text-2xl font-bold mb-4">No quizzes found</p><button onClick={() => navigate('/create')} className="underline hover:text-white">Create your first quiz!</button></div>
+        ) : (
+            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {quizzes.map((quiz) => (
+                    <div key={quiz.id} onClick={() => navigate('/host', { state: { quizData: quiz } })} className="bg-white text-gray-800 rounded-xl p-6 shadow-xl cursor-pointer hover:-translate-y-2 transition-transform group relative overflow-hidden">
+                        <div className="absolute top-0 right-0 p-4 opacity-0 group-hover:opacity-100 transition-opacity"><button onClick={(e) => handleDelete(quiz.id, e)} className="bg-red-100 text-red-600 p-2 rounded-lg hover:bg-red-200"><Trash2 size={18} /></button></div>
+                        <div className="h-2 w-full bg-[#46178f] absolute top-0 left-0"></div>
+                        <h2 className="text-2xl font-bold mb-2 line-clamp-2">{quiz.title}</h2>
+                        <div className="flex items-center gap-2 text-gray-500 text-sm mb-6"><span className="bg-gray-100 px-2 py-1 rounded font-bold">{quiz.questions.length} Qs</span><span>•</span><span>{new Date(quiz.createdAt).toLocaleDateString()}</span></div>
+                        <button className="w-full bg-[#46178f] text-white font-bold py-3 rounded-lg flex items-center justify-center gap-2 hover:bg-[#3c137a]"><Play size={18} fill="currentColor" /> Host This</button>
+                    </div>
+                ))}
+            </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PlayerApp() {
+  const navigate = useNavigate();
+  const [playerId] = useState(() => {
+    const stored = localStorage.getItem('kahoot_player_id');
+    if (stored) return stored;
+    const newId = generateId();
+    localStorage.setItem('kahoot_player_id', newId);
+    return newId;
+  });
+  const [connected, setConnected] = useState(false);
+  const [name, setName] = useState('');
+  const [pin, setPin] = useState('');
+  const [gameData, setGameData] = useState(null);
+  const [submittedAnswer, setSubmittedAnswer] = useState(null);
+
+  useEffect(() => {
+    const unsubscribe = network.subscribe((event) => {
+        if (event.type === 'PLAYER_JOINED_SUCCESS' && event.payload.playerId === playerId) { setConnected(true); setGameData(event.payload.gameData); }
+        if (event.type === 'HOST_UPDATE_STATE') {
+            if (pin && event.payload.pin === pin) {
+                setGameData(event.payload);
+                if (event.payload.state === GameState.QUESTION_ACTIVE && gameData?.state !== GameState.QUESTION_ACTIVE) setSubmittedAnswer(null);
+            }
+        }
+    });
+    if (pin && connected) network.send({ type: 'SYNC_REQUEST', payload: { pin } });
+    return unsubscribe;
+  }, [playerId, pin, connected, gameData?.state]);
+
+  const handleJoin = (e) => {
+    e.preventDefault();
+    if (name && pin) network.send({ type: 'PLAYER_JOIN_REQUEST', payload: { name, pin, playerId } });
+  };
+
+  const submitAnswer = (index) => {
+    if (!gameData) return;
+    setSubmittedAnswer(index);
+    network.send({ type: 'PLAYER_SUBMIT_ANSWER', payload: { playerId, pin, answerIndex: index } });
+  };
+
+  if (!connected || !gameData) {
+    return (
+        <div className="flex items-center justify-center min-h-screen p-4">
+             <div className="bg-white text-black p-8 rounded-xl shadow-2xl max-w-sm w-full relative">
+                <button onClick={() => navigate('/')} className="absolute top-4 left-4 p-2 text-gray-400 hover:text-black hover:bg-gray-100 rounded-full transition-all"><ArrowLeft size={24} /></button>
+                <h2 className="text-2xl font-black text-center mb-6 mt-4">Join Game</h2>
+                <form onSubmit={handleJoin} className="space-y-4">
+                    <input className="w-full bg-gray-100 border-2 border-gray-300 p-3 rounded-lg font-bold text-center text-xl focus:border-black focus:outline-none" placeholder="Game PIN" value={pin} onChange={e => setPin(e.target.value)} required />
+                    <input className="w-full bg-gray-100 border-2 border-gray-300 p-3 rounded-lg font-bold text-center text-xl focus:border-black focus:outline-none" placeholder="Nickname" value={name} onChange={e => setName(e.target.value)} required />
+                    <button className="w-full bg-black text-white font-bold py-3 rounded-lg shadow-[0_4px_0_gray] active:translate-y-[2px] active:shadow-none transition-all">Enter</button>
+                </form>
+             </div>
+        </div>
+    );
+  }
+
+  const myPlayer = gameData.players.find(p => p.id === playerId);
+  if (gameData.state === GameState.LOBBY) return <div className="flex flex-col items-center justify-center min-h-screen text-center p-4"><h1 className="text-3xl font-bold mb-4">You're in!</h1><p className="text-xl">See your nickname on screen?</p><div className="mt-8 bg-white/20 px-8 py-2 rounded-full font-black text-xl animate-bounce">{myPlayer?.name}</div></div>;
+  if (gameData.state === GameState.QUESTION_PREVIEW) return <div className="flex flex-col items-center justify-center min-h-screen text-center p-4 bg-purple-700"><h1 className="text-4xl font-black animate-pulse">Get Ready!</h1><div className="mt-4 loader w-16 h-16 border-4 border-white border-t-transparent rounded-full animate-spin"></div></div>;
+
+  if (gameData.state === GameState.QUESTION_ACTIVE) {
+    if (submittedAnswer !== null) return <div className="flex flex-col items-center justify-center min-h-screen text-center p-4"><h2 className="text-3xl font-bold mb-4">Answer Sent!</h2><p className="opacity-80">Wait for others...</p><div className="mt-8"><Loader2 size={64} className="animate-spin text-white/50" /></div></div>;
+    const currentQ = gameData.questions[gameData.currentQuestionIndex] || { text: 'Loading...', answers: [] };
+    const isTrueFalse = currentQ.answers.length === 2;
+    return (
+        <div className="flex flex-col h-screen p-4">
+            <div className="bg-white text-black p-4 rounded-xl shadow-lg mb-4 text-center"><h2 className="text-lg md:text-xl font-bold leading-tight">{currentQ.text}</h2></div>
+            <div className={`grid gap-4 flex-1 pb-safe ${isTrueFalse ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-2'}`}>
+                {currentQ.answers.map((ans, idx) => {
+                    let btnColor = COLORS[idx]; let btnIcon = ICONS[idx];
+                    if (isTrueFalse) { btnColor = idx === 0 ? 'bg-blue-600' : 'bg-red-600'; btnIcon = idx === 0 ? '◆' : '▲'; }
+                    return <button key={idx} onClick={() => submitAnswer(idx)} className={`${btnColor} rounded-xl shadow-[0_6px_0_rgba(0,0,0,0.2)] active:shadow-none active:translate-y-[6px] transition-all flex flex-col items-center justify-center p-4 relative overflow-hidden group`}><span className="absolute text-8xl text-black/10 transform rotate-12 -bottom-4 -right-4">{btnIcon}</span><span className="text-4xl text-white drop-shadow-md mb-2 relative z-10">{btnIcon}</span><span className="text-white font-bold text-2xl leading-tight text-center relative z-10 break-words w-full">{ans}</span></button>
+                })}
+            </div>
+        </div>
+    );
+  }
+
+  if (gameData.state === GameState.QUESTION_RESULT || gameData.state === GameState.FINAL_LEADERBOARD) {
+     const isCorrect = myPlayer?.lastAnswerCorrect;
+     const rank = (gameData.players.findIndex(p => p.id === playerId)) + 1;
+     return (
+         <div className={`flex flex-col items-center justify-center min-h-screen text-center p-4 ${isCorrect ? 'bg-green-600' : 'bg-red-600'}`}>
+            <div className="bg-white/20 p-8 rounded-full mb-4">{isCorrect ? <CheckCircle size={64} /> : <XCircle size={64} />}</div>
+            <h1 className="text-4xl font-black mb-2">{isCorrect ? "Correct!" : "Incorrect"}</h1>
+            <p className="text-xl mb-8 opacity-90">{isCorrect ? `+ ${myPlayer?.score - (gameData.players.find(p => p.id === playerId)?.score || 0) < 0 ? 'points' : 'Points'}` : "Better luck next time"}</p>
+            <div className="w-full max-w-sm bg-black/20 p-6 rounded-xl space-y-4">
+                <div className="flex justify-between items-center border-b border-white/20 pb-4">
+                     <div className="text-left"><div className="text-xs uppercase font-bold opacity-70">Rank</div><div className="text-3xl font-black flex items-center gap-2"><Trophy size={24} className="text-yellow-400" />{rank}{rank === 1 ? 'st' : rank === 2 ? 'nd' : rank === 3 ? 'rd' : 'th'}</div></div>
+                     <div className="text-right"><div className="text-xs uppercase font-bold opacity-70">Streak</div><div className="text-3xl font-black flex items-center justify-end gap-2">{myPlayer?.streak} <Flame size={24} className={myPlayer?.streak && myPlayer.streak > 2 ? "text-orange-500 fill-orange-500 animate-pulse" : "text-white/50"} /></div></div>
+                </div>
+                <div><div className="text-xs uppercase font-bold opacity-70 text-left">Total Score</div><div className="text-4xl font-black text-left">{myPlayer?.score}</div></div>
+            </div>
+            <div className="mt-8 text-white/50 text-sm animate-pulse">Look at host screen...</div>
+         </div>
+     );
+  }
+  return <div>Wait...</div>;
+}
+
+function App() {
+  return (
+    <HashRouter>
+        <Routes>
+          <Route path="/" element={<LandingPage />} />
+          <Route path="/library" element={<QuizLibrary />} />
+          <Route path="/create" element={<CreateQuiz />} />
+          <Route path="/host" element={<HostApp />} />
+          <Route path="/play" element={<PlayerApp />} />
+        </Routes>
+        <Toaster position="top-center" />
+    </HashRouter>
+  );
+}
+
+const root = createRoot(document.getElementById('root'));
+root.render(<App />);
+    </script>
   </body>
 </html>

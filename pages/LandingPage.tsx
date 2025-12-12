@@ -43,7 +43,7 @@ export default function LandingPage() {
       </div>
       
       <footer className="mt-12 text-sm text-white/50">
-        Powered by Gemini 2.5 • React • Tailwind
+        Powered by React • Tailwind
       </footer>
     </div>
   );
